@@ -113,6 +113,47 @@ async def chat_completions(req: ChatCompletionRequest, background_tasks: Backgro
         choices=[Choice(message=ChoiceMessage(content=assistant_text))],
         usage=Usage()
     )
+
+    if req.stream:
+        from fastapi.responses import StreamingResponse
+        import json as _json
+        cmpl_id = response.id
+
+        def sse_chunks():
+            # First chunk: role only
+            yield (
+                "data: " + _json.dumps({
+                    "id": cmpl_id,
+                    "object": "chat.completion.chunk",
+                    "created": response.created,
+                    "model": req.model,
+                    "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+                }) + "\n\n"
+            )
+            # Content chunk(s)
+            yield (
+                "data: " + _json.dumps({
+                    "id": cmpl_id,
+                    "object": "chat.completion.chunk",
+                    "created": response.created,
+                    "model": req.model,
+                    "choices": [{"index": 0, "delta": {"content": assistant_text}, "finish_reason": None}],
+                }) + "\n\n"
+            )
+            # Final chunk: finish_reason
+            yield (
+                "data: " + _json.dumps({
+                    "id": cmpl_id,
+                    "object": "chat.completion.chunk",
+                    "created": response.created,
+                    "model": req.model,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }) + "\n\n"
+            )
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse_chunks(), media_type="text/event-stream")
+
     return response
 
 @router.post("/images/generations", response_model=ImageGenerationResponse, summary="Image Generations", description="Creates an image given a prompt using the AGY artist skills.")
